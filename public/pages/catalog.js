@@ -1,8 +1,8 @@
 // Discover and search
 import { t } from '../i18n.js';
-import { api, busy, card, del, empty, errText, esc, icon, post, skeletonRow, toast, view } from '../lib.js';
+import { api, badge, busy, card, confirmDialog, coverOf, del, empty, errText, esc, icon, post, since, skeletonRow, toast, view } from '../lib.js';
 import { manualHint, openManualRequest } from './manual.js';
-import { can } from '../session.js';
+import { can, session } from '../session.js';
 
 const SORT_KEYS = ['popular', 'hot', 'new', 'rating', 'old', 'long'];
 // Author/narrator/keyword lists: the API sorts these itself, and a date or length sort is exact
@@ -38,10 +38,11 @@ export async function pageDiscover(sort = '') {
   const here = location.hash;
   const v = view();
   v.innerHTML = [t('row.popular'), t('row.new')].map(skeletonRow).join('');
-  const [rows, cfg, mine] = await Promise.all([
+  const [rows, cfg, mine, home] = await Promise.all([
     api('/api/discover' + (sort ? '?sort=' + encodeURIComponent(sort) : '')),
     api('/api/config').catch(() => ({ genres: [], genreSort: 'popular' })),
     api('/api/me/rows').catch(() => []),
+    api('/api/home').catch(() => ({ recent: [], requests: [] })),
   ]);
   if (leftPage(here)) return;
   const current = sort || cfg.genreSort || 'popular';
@@ -51,7 +52,7 @@ export async function pageDiscover(sort = '') {
       <div class="row-head"><h2><a href="#/lists">${esc(t('row.' + r.id))}<span class="row-count">${r.items.length}</span></a></h2></div>
       <div class="scroller">${r.items.map(card).join('')}</div>
     </section>`).join('');
-  const body = personal + rows.filter((r) => r.items.length).map((r) => `
+  const body = homeRows(home, cfg) + personal + rows.filter((r) => r.items.length).map((r) => `
     <section class="row">
       <div class="row-head"><h2><a href="#/row/${encodeURIComponent(r.id)}">${esc(r.title || t('row.' + r.id))}<span class="row-count">${r.items.length}</span></a></h2></div>
       <div class="scroller">${r.items.map(card).join('')}</div>
@@ -69,6 +70,39 @@ export async function pageDiscover(sort = '') {
  * be left out: "popular" with another default led back to the default, and on #/ nothing reloaded (#108)
  */
 export const discoverHash = (sort, defaultSort) => (sort === (defaultSort || 'popular') ? '#/' : '#/?sort=' + encodeURIComponent(sort));
+
+/** A library item from Audiobookshelf: its Spokarr page when it has an ASIN, else the item in Audiobookshelf. */
+function absCard(i, absUrl) {
+  const href = i.asin ? `#/book/${esc(i.asin)}` : absUrl ? `${esc(absUrl)}/item/${esc(i.absId)}` : '';
+  const ext = !i.asin && absUrl ? ' target="_blank" rel="noopener"' : '';
+  return `<a class="card" href="${href}"${ext} title="${esc(i.title)}">
+    <div class="cover-box"><img class="cover" src="/api/abs/cover/${esc(i.absId)}" alt="" loading="lazy">${badge({ state: 'available' })}</div>
+    <div class="card-meta"><div class="t">${esc(i.title)}</div><div class="a">${esc(i.author)}</div>${i.addedAt ? `<div class="d">${esc(since(new Date(i.addedAt).toISOString()))}</div>` : ''}</div>
+  </a>`;
+}
+
+/** A request: the book with the request's state and who asked for it. */
+function requestCard(r) {
+  const b = r.book || {};
+  const title = b.displayTitle || b.title;
+  return `<a class="card" href="#/book/${esc(r.asin)}" title="${esc(title)}">
+    <div class="cover-box"><img class="cover" src="${esc(coverOf(b))}" alt="" loading="lazy">${badge({ state: r.status, progress: r.progress })}</div>
+    <div class="card-meta"><div class="t">${esc(title)}</div><div class="a">${esc(r.requestedBy?.username || '')}</div><div class="d">${esc(since(r.createdAt))}</div></div>
+  </a>`;
+}
+
+/** \u201cRecently added\u201d (Audiobookshelf) and \u201cLatest requests\u201d at the top of Discover, as in Seerr. */
+function homeRows(home, cfg) {
+  home = home || {};
+  const absUrl = cfg.absUrl || session.config?.absUrl || '';
+  const row = (title, href, items, ext = false) => (items.length ? `
+    <section class="row">
+      <div class="row-head"><h2>${href ? `<a href="${esc(href)}"${ext ? ' target="_blank" rel="noopener"' : ''}>${esc(title)}</a>` : esc(title)}</h2></div>
+      <div class="scroller">${items.join('')}</div>
+    </section>` : '');
+  return row(t('row.recent'), absUrl, (home.recent || []).map((i) => absCard(i, absUrl)), true)
+    + row(t('row.requests'), '#/requests', (home.requests || []).map(requestCard));
+}
 
 const LIST_TITLES = { author: 'list.byAuthor', narrator: 'list.byNarrator', series: 'list.series' };
 
@@ -102,6 +136,24 @@ export async function pageList(kind, name, sort = '') {
     location.hash = `${back}&sort=${encodeURIComponent(e.target.value)}`;
   });
   if (followable) followBox(v.querySelector('[data-follow]'), kind, name);
+  if (isSeries && can('request')) seriesButton(v.querySelector('.page-head'), items, name);
+}
+
+/** “Request whole series”: every part not there yet, and later parts automatically. */
+function seriesButton(head, items, name) {
+  const missing = items.filter((b) => !b.status).length;
+  const btn = document.createElement('button');
+  btn.className = 'btn btn-sm btn-primary';
+  btn.innerHTML = `${icon.plus}${esc(missing ? t('series.requestAll', { n: missing }) : t('series.followAll'))}`;
+  head.appendChild(btn);
+  btn.addEventListener('click', () => busy(btn, async () => {
+    if (missing && !(await confirmDialog(t('series.confirm', { n: missing, name })))) return;
+    try {
+      const r = await post('/api/series/request', { name });
+      toast(t('series.done', { n: r.queued }), 'ok');
+      setTimeout(() => { if (location.hash.includes(encodeURIComponent(name))) pageList('series', name); }, 4000);
+    } catch (err) { toast(errText(err), 'err'); }
+  }));
 }
 
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();

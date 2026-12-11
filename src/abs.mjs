@@ -323,3 +323,24 @@ export async function absImproveChapters(itemId, asin, region) {
   });
   return r.ok ? `${source}:${chapters.length}` : 'failed';
 }
+
+/** The newest items of the library, for the “Recently added” row on Discover. */
+export async function absRecent(limit = 20) {
+  if (!absEnabled()) return [];
+  return cached(`abs:recent:${source()}:${limit}`, 60e3, async () => {
+    const lib = await libraryId();
+    const d = await fetchJson(`${cfg().url}/api/libraries/${lib}/items?sort=addedAt&desc=1&limit=${limit}&minified=1`, { headers: headers() }, 20000);
+    return (d.results || []).filter((i) => !i.isMissing && !i.isInvalid).map((i) => ({
+      absId: i.id, asin: i.media?.metadata?.asin || '', title: i.media?.metadata?.title || '',
+      author: i.media?.metadata?.authorName || '', series: i.media?.metadata?.seriesName || '', addedAt: i.addedAt || 0,
+    }));
+  });
+}
+
+/** Cover of a library item, fetched with Spokarr's key: the browser has no Audiobookshelf session. */
+export async function absCover(id) {
+  if (!absEnabled()) throw new UserError('abs_not_configured');
+  const r = await fetch(`${cfg().url}/api/items/${encodeURIComponent(id)}/cover?width=400`, { headers: headers(), signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new UserError('not_found', {}, 404);
+  return { type: r.headers.get('content-type') || 'image/jpeg', body: Buffer.from(await r.arrayBuffer()) };
+}

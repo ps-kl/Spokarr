@@ -392,3 +392,35 @@ export async function runWatchJobs() {
     running = false;
   }
 }
+
+/**
+ * Requests every part of a series that is neither in the library nor requested, and follows the series
+ * with automatic requests so later parts come by themselves. Parts are requested one after another in
+ * the background: each one searches the indexers, which takes seconds. Boxes that are only partly in the
+ * library are left out, a request would download the parts already there again.
+ */
+export async function requestSeries(user, name) {
+  name = String(name || '').trim();
+  if (!name) throw new UserError('list_no_name');
+  if (!user.permissions?.request && user.role !== 'admin') throw new UserError('forbidden', {}, 403);
+  const { statusResolver } = await import('./requests.mjs');
+  const parts = await listBy('series', name, { limit: 500, sort: 'part' });
+  const st = await statusResolver({ strict: true });
+  const counts = { total: parts.length, owned: 0, requested: 0, partial: 0, queued: 0 };
+  const todo = [];
+  for (const b of parts) {
+    const s = st(b);
+    if (!s) { todo.push(b); counts.queued++; }
+    else if (s.state === 'available') counts.owned++;
+    else if (s.state === 'partial') counts.partial++;
+    else counts.requested++;
+  }
+  await follow(user, { kind: 'series', name, auto: true });
+  (async () => {
+    for (const b of todo) {
+      try { await autoRequest(user, b.asin, 'series'); } catch (e) { log('Series request failed:', b.title, e.message); }
+    }
+    log(`Series requested: ${name} – ${todo.length} parts for ${user.username}`);
+  })();
+  return counts;
+}

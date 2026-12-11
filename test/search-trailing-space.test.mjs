@@ -13,9 +13,10 @@ fs.mkdirSync(path.join(sb, 'pages'));
 fs.writeFileSync(path.join(sb, 'package.json'), '{"type":"module"}');
 fs.copyFileSync(path.join(root, 'public/pages/catalog.js'), path.join(sb, 'pages/catalog.js'));
 fs.writeFileSync(path.join(sb, 'i18n.js'), 'export const t = (k) => k;');
-fs.writeFileSync(path.join(sb, 'session.js'), 'export const can = () => true;');
+fs.writeFileSync(path.join(sb, 'session.js'), 'export const can = () => true; export const session = { config: {} };');
 fs.writeFileSync(path.join(sb, 'pages/manual.js'), 'export const manualHint = () => ""; export const openManualRequest = () => {};');
 fs.writeFileSync(path.join(sb, 'lib.js'), `
+export const badge = () => '', confirmDialog = async () => true, coverOf = () => '', since = () => '';
   export const esc = (s) => String(s ?? ''), icon = new Proxy({}, { get: () => '' }), empty = (i, t) => t, errText = (e) => e.message;
   export const busy = async (b, f) => f(), toast = () => {}, card = (b) => b.title, skeletonRow = () => '', del = async () => ({}), post = async () => ({});
   export const view = () => document.getElementById('view');

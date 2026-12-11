@@ -5,7 +5,7 @@ import fss from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flushLog } from './src/util.mjs';
-import { absEnabled, absLibraries, absStatus, absUsers } from './src/abs.mjs';
+import { absCover, absEnabled, absLibraries, absRecent, absStatus, absUsers } from './src/abs.mjs';
 import { browseGenre, categoryIndex, contentLanguage, discoverRow, discoverRows, genreNames, LIST_SORTS, listBy, REGIONS, searchAudible, SORTS } from './src/audible.mjs';
 import { can, endSessionsOf, login, logout, publicUser, sessionUser, setupRequired, ssoLogin } from './src/auth.mjs';
 import { oidcEnabled, oidcFinish, oidcStart, testOidc } from './src/oidc.mjs';
@@ -21,7 +21,7 @@ import { testChaptarr } from './src/chaptarr.mjs';
 import { createInvite, deleteInvite, inviteInfo, publicInvite, redeemInvite } from './src/invites.mjs';
 import { availableUpdate, checkUpdateNow, latestRelease, startUpdateCheck } from './src/update.mjs';
 import { testNzbget } from './src/nzbget.mjs';
-import { follow, followsOf, importGoodreads, listOf, listSettings, personalRows, removeFromList, runWatchJobs, setLists, syncHardcover, unfollow } from './src/watch.mjs';
+import { follow, followsOf, requestSeries, importGoodreads, listOf, listSettings, personalRows, removeFromList, runWatchJobs, setLists, syncHardcover, unfollow } from './src/watch.mjs';
 import { testSab } from './src/sab.mjs';
 import { DEFAULT_PERMISSIONS, LIBRARY_DIR, loadState, save, state } from './src/store.mjs';
 import { appUrl, displayTitle, cached, isHttps, log, logBuffer, logError, logWarn, randomId, trimUrl, trustedProxy, uncache, UserError } from './src/util.mjs';
@@ -366,6 +366,20 @@ route('POST', '/api/me/lists/goodreads', { ...USER, maxBody: 4e6 }, ({ user, bod
 route('DELETE', /^\/api\/me\/lists\/([a-z0-9]+)$/, USER, async ({ m, user }) => { await removeFromList(user, m[1]); return { ok: true }; });
 
 // ---------- Catalog ----------
+// Start page rows as in Seerr: what came into the library lately, and the latest requests
+route('GET', '/api/home', USER, async ({ user }) => {
+  const all = can(user, 'manageRequests');
+  const requests = state.requests.filter((r) => all || r.requestedBy === user.id)
+    .sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)).slice(0, 20).map(publicRequest);
+  const recent = await absRecent(20).catch(() => []);
+  return { recent, requests };
+});
+route('GET', /^\/api\/abs\/cover\/([a-zA-Z0-9-]{8,64})$/, USER, async ({ m, res }) => {
+  const c = await absCover(m[1]);
+  res.writeHead(200, { 'Content-Type': c.type, 'Cache-Control': 'private, max-age=3600' });
+  res.end(c.body);
+});
+route('POST', '/api/series/request', USER, ({ user, body }) => requestSeries(user, body.name));
 route('GET', '/api/genres', USER, () => genreNames());
 route('GET', '/api/config', USER, () => ({
   region: state.settings.general.region, absUrl: state.settings.abs.publicUrl || state.settings.abs.url, absEnabled: absEnabled(),
